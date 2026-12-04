@@ -1,0 +1,53 @@
+name: Mirror verified CORTEX build 287 for legacy updater
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mirror-287.yml']
+permissions:
+  contents: write
+concurrency:
+  group: release-mirror-002
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.repository == 'stasaleksandrov481-netizen/cortex-releases' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Mirror only exact verified public release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: stasaleksandrov481-netizen/cortex-releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cortex-mirror"
+          cd "$RUNNER_TEMP/cortex-mirror"
+          for file in CORTEX-0.0.2.apk SHA256SUMS.txt android-update.json; do
+            curl --silent --show-error --fail --location --max-time 120 --proto '=https' "https://github.com/muravevkos/cortex-releases/releases/download/v0.0.2/$file" --output "$file"
+          done
+          printf '%s\n' '64d601dfb7ed42aa6b8edc913b8452388db46c654dd2d87055bc672db23b0073  CORTEX-0.0.2.apk' 'c9d5afcb443ea02e74f300144598705dfcc5a53a2d67ea8f53b848575f86e1d5  SHA256SUMS.txt' '10ba2e5c15effe9743023de81ca41683c0252af32ee025b7d96776580e8ef69d  android-update.json' | sha256sum --check
+          gh release create v0.0.2 --target main --draft --prerelease --title 'CORTEX 0.0.2 Beta — compatibility mirror' --notes 'Identical signed build 287 for compatibility with the native updater. Official downloads: https://github.com/muravevkos/cortex-releases/releases/tag/v0.0.2' CORTEX-0.0.2.apk SHA256SUMS.txt android-update.json
+          id=$(gh release view v0.0.2 --json databaseId --jq '.databaseId')
+          gh api "repos/$GH_REPO/releases/$id" > release.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('release.json'))
+          assert r['draft']
+          expected={'CORTEX-0.0.2.apk':(30477379,'64d601dfb7ed42aa6b8edc913b8452388db46c654dd2d87055bc672db23b0073'),'SHA256SUMS.txt':(84,'c9d5afcb443ea02e74f300144598705dfcc5a53a2d67ea8f53b848575f86e1d5'),'android-update.json':(151,'10ba2e5c15effe9743023de81ca41683c0252af32ee025b7d96776580e8ef69d')}
+          assert len(r['assets'])==3
+          for a in r['assets']:
+              size,digest=expected[a['name']]
+              assert a['size']==size and a['digest']=='sha256:'+digest
+          PY
+          gh release edit v0.0.2 --draft=false
+          echo 'VERIFIED_MIRROR_PUBLISHED'
+      - name: Retire obsolete 0.0.1 public downloads without deleting files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: stasaleksandrov481-netizen/cortex-releases
+        run: |
+          set -euo pipefail
+          gh release edit v0.0.1 --draft=true
+          gh release view v0.0.1 --json isDraft --jq '.isDraft' | grep -x true
+          echo 'OLD_RELEASE_RETIRED'
